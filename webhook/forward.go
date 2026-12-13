@@ -86,20 +86,25 @@ func runFwd(out io.Writer, url, token, wsURL string, activateHook func() error) 
 	if url == "" {
 		fmt.Fprintln(os.Stderr, "notice: no `--url` specified; printing webhook payloads to stdout")
 	}
-	for i := 0; i < 3; i++ {
+	const maxAttempts = 3
+	for attempt := 1; ; attempt++ {
 		err := handleWebsocket(out, url, token, wsURL, activateHook)
-		if err != nil {
-			// If the error is a server disconnect (1006), retry connecting
-			if websocket.IsCloseError(err, websocket.CloseAbnormalClosure) {
-				time.Sleep(5 * time.Second)
-				continue
-			} else if websocket.IsCloseError(err, websocket.CloseNormalClosure) {
-				return nil
+		var closeErr *websocket.CloseError
+		if !errors.As(err, &closeErr) {
+			return err
+		}
+		switch closeErr.Code {
+		case websocket.CloseNormalClosure:
+			return nil
+		case websocket.CloseAbnormalClosure:
+			if attempt == maxAttempts {
+				return fmt.Errorf("unable to connect to webhooks server, forwarding stopped: %w", err)
 			}
+			time.Sleep(5 * time.Second)
+		default:
 			return err
 		}
 	}
-	return fmt.Errorf("unable to connect to webhooks server, forwarding stopped")
 }
 
 // handleWebsocket mediates between websocket server and local web server
